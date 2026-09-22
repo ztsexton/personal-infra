@@ -417,12 +417,85 @@ cmd_demo_check() {
   fi
 }
 
+# The slug collision, and the one row that resolves it.
+#
+# DEMO_STUDIO_SLUG is "demo-ballroom-studio" and the demo tenant deliberately
+# prefers DEFAULT_STUDIO_SLUG when it is set -- "a demo tenant at a slug nothing
+# routes to is a 404 with extra steps". The deployment sets DEFAULT_STUDIO_SLUG
+# to exactly that, so the owner bootstrap and the demo tenant are meant to be
+# the same studio.
+#
+# On staging the owner bootstrap got there first: it created the studio on
+# 2026-09-09 with zsexton2011@gmail.com as its ADMIN. When the demo reconciler
+# finally ran it created admin@example.com, found the studio already owned by
+# someone outside its roster, and stopped rather than seizing it:
+#
+#   the demo studio exists but admin holds no membership and there is no
+#   administrator to invite them -- repair the studio's ADMIN membership by hand
+#
+# That is the repair it is asking for, and nothing more: one ADMIN membership
+# for admin@example.com, after which the reconciler can do the rest itself on
+# the next start.
+cmd_demo_repair_studio() {
+  need_cluster
+
+  step "before"
+  printf 'SELECT u.email, coalesce(m.roles::text, %s) FROM "user" u LEFT JOIN studio_membership m ON m."userId"=u.id ORDER BY u.email;\n' "'<none>'" \
+    | psql_stdin | while IFS='|' read -r email roles; do
+        [ -n "$email" ] || continue
+        printf '  %-32s %s\n' "$email" "$roles"
+      done
+
+  local studio
+  studio=$(printf "SELECT id FROM studio WHERE slug='demo-ballroom-studio';\n" | psql_stdin | tr -d '[:space:]')
+  [ -n "$studio" ] || die "no studio with slug demo-ballroom-studio; nothing to repair"
+
+  mkdir -p "$BACKUP_DIR"; chmod 700 "$BACKUP_DIR"
+  local backup="$BACKUP_DIR/studio-membership-$ENV_NAME-$(date -u +%Y%m%dT%H%M%SZ).txt"
+  ( umask 077; printf 'SELECT id, "studioId", "userId", roles, status FROM studio_membership;\n' | psql_stdin > "$backup" )
+  green "backed up memberships to $backup"
+
+  echo
+  warn "This grants admin@example.com ADMIN on demo-ballroom-studio, then restarts"
+  warn "the app so its reconciler can finish building the demo tenant."
+  warn ""
+  warn "Worth knowing before you agree: the reconciler owns that studio's roster"
+  warn "from then on. It may drop zsexton2011@gmail.com's ADMIN membership, since"
+  warn "that account is not in DEMO_ACCOUNTS. Platform admin is a property of the"
+  warn "user rather than the studio, so /platform stays reachable either way, and"
+  warn "$backup has the rows to put back."
+  read -r -p "Type 'repair' to continue: " reply
+  [ "$reply" = "repair" ] || die "aborted"
+
+  # ON CONFLICT so re-running is a no-op rather than a duplicate-key error.
+  printf '%s\n' \
+    'INSERT INTO studio_membership (id, "studioId", "userId", roles, "updatedAt")' \
+    "SELECT 'c' || substr(md5(random()::text), 1, 24), s.id, u.id, '{ADMIN}'::\"StudioRole\"[], now()" \
+    'FROM studio s, "user" u' \
+    "WHERE s.slug = 'demo-ballroom-studio' AND u.email = 'admin@example.com'" \
+    'ON CONFLICT ("studioId","userId") DO UPDATE SET roles = ' "'{ADMIN}'::\"StudioRole\"[], \"updatedAt\" = now();" \
+    | psql_stdin >/dev/null
+
+  local check
+  check=$(printf "SELECT m.roles FROM studio_membership m JOIN \"user\" u ON u.id=m.\"userId\" WHERE u.email='admin@example.com';\n" | psql_stdin | tr -d '[:space:]')
+  [ -n "$check" ] || die "the membership did not land; restore from $backup if anything looks wrong"
+  green "admin@example.com now holds $check"
+
+  step "restarting the app so the reconciler runs again"
+  k -n "$NAMESPACE" rollout restart deploy/ballroom-progress-tracker >/dev/null
+  k -n "$NAMESPACE" rollout status deploy/ballroom-progress-tracker --timeout=180s 2>&1 | tail -1
+
+  echo
+  cmd_demo_check
+}
+
 case "${1:-}" in
   show)   cmd_show ;;
   check)  cmd_check ;;
   repair) cmd_repair ;;
   demo-password) cmd_demo_password ;;
   demo-check)    cmd_demo_check ;;
+  demo-repair-studio) cmd_demo_repair_studio ;;
   *)
     cat >&2 <<EOF
 usage: $0 <command>
@@ -436,6 +509,9 @@ usage: $0 <command>
   demo-password  copy the shared demo-account password from the demo vault into
                  the operator-synced item, so the app can build the demo tenant
   demo-check     which accounts the app has actually created
+  demo-repair-studio
+                 grant admin@example.com the ADMIN membership the app asks for
+                 by hand, then restart so its reconciler can finish
 
   env      TRACKER_ENV (default staging-ovh), TRACKER_URL, OP_ITEM, OP_VAULT
 
