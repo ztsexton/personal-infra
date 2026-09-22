@@ -8,36 +8,7 @@ tracker-staging.zachsexton.com and all 9 staging hosts serve over valid TLS.
 
 ---
 
-## 1. Give the app DEMO_TENANT_PASSWORD so it builds the demo tenant
-
-Nothing is broken and nothing needs writing. The app already declares six demo
-accounts in `src/server/demo-tenant-spec.ts` and reconciles the database to them
-on every start, in every environment. It refuses to do it here, and says so:
-
-```text
-demo_tenant.skipped — NODE_ENV=production and DEMO_TENANT_PASSWORD is not set —
-refusing to create demo accounts with the well-known development password.
-```
-
-That refusal is correct: those accounts administer a live studio. The only
-missing piece was infrastructural — the shared password lives in the demo vault
-and the cluster reads `ballroom-progress-tracker-auth`.
-
-```bash
-eval $(op signin)
-# in the tracker repo, if the demo credentials do not exist for staging yet:
-#   npm run demo:1password -- --env staging --generate
-./scripts/setup/tracker-demo-login.sh demo-password   # copy it to the synced item
-git push                                              # deployment already references it
-./scripts/setup/tracker-demo-login.sh demo-check      # six @example.com accounts
-```
-
-The admin login (`BOOTSTRAP_ADMIN_PASSWORD`) was never broken — `check` signs in
-with it. The earlier note claiming otherwise was wrong.
-
----
-
-## 2. Confirm the OVH consumer key is in 1Password
+## 1. Confirm the OVH consumer key is in 1Password
 
 The working consumer key exists **only** in
 `terraform/envs/staging-ovh/terraform.tfvars`, which is gitignored. Lose that
@@ -92,6 +63,15 @@ from `terraform/envs/staging-ovh/terraform.tfvars` into the OVH item in
   their auth origins.
 
 ## Recently finished
+
+- **The six demo accounts work on staging.** They were never this repo's to
+  create: the app declares them in `src/server/demo-tenant-spec.ts` and
+  reconciles them on every start, but refused under `NODE_ENV=production`
+  without `DEMO_TENANT_PASSWORD` rather than using the well-known development
+  password. Wiring that through, plus one ADMIN membership the reconciler asked
+  for by hand (the owner bootstrap had claimed `demo-ballroom-studio` first),
+  was the whole fix. Verify any time with
+  `./scripts/setup/tracker-demo-login.sh demo-signin`.
 
 - **PR #16 merged and deployed** — the platform console is live at
   `/platform/studios`, and `zsexton2011@gmail.com` is now a platform admin, so

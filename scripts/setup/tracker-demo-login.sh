@@ -160,9 +160,9 @@ print("%s:%s" % (salt, key.hex()))'
 # SIGNIN_ERR carries the real reason out, so a failure to reach the app names
 # itself instead of being guessed at.
 SIGNIN_ERR=""
-try_signin() { # password -> 0 ok, 1 rejected, 2 could not tell
+try_signin() { # password [email] -> 0 ok, 1 rejected, 2 could not tell
   local pw="$1" email out code
-  email=$(admin_email)
+  email="${2:-$(admin_email)}"
   [ -n "$email" ] || { SIGNIN_ERR="the deployment declares no BOOTSTRAP_ADMIN_EMAIL"; return 2; }
 
   # "<code> <detail>" on one line; nothing is suppressed.
@@ -191,6 +191,10 @@ except Exception as ex:
   case "$code" in
     200|201) return 0 ;;
     400|401|403) return 1 ;;
+    # Better Auth rate-limits sign-in, and six accounts in a row trips it. That
+    # is not a verdict on the credentials, so it gets its own code and the
+    # caller backs off rather than reporting a working account as broken.
+    429) return 3 ;;
     *) return 2 ;;
   esac
 }
@@ -489,6 +493,71 @@ cmd_demo_repair_studio() {
   cmd_demo_check
 }
 
+# The six accounts, as the app declares them in demo-tenant-spec.ts. Kept in the
+# same order, with what each one is for, because the point of signing in as them
+# is to look at a different authorization shape each time.
+DEMO_SIGNINS=(
+  "admin@example.com|Alex Admin|ADMIN -- owns the studio, manages users and catalog"
+  "instructor@example.com|Ivy Instructor|INSTRUCTOR -- records progress, writes notes"
+  "student@example.com|Sam Student|STUDENT -- sees only their own progress"
+  "dual@example.com|Dual Role|INSTRUCTOR + STUDENT -- the 'viewing as' switcher"
+  "dual-admin@example.com|Dual Admin|ADMIN + STUDENT -- the combination, not a new path"
+  "platform-admin@example.com|Platform Admin|platform console, no studio membership"
+)
+
+# Sign in as every demo account, against the real deployment.
+#
+# The password comes from the cluster Secret rather than 1Password, so this
+# needs no op session -- and it tests what the pod was actually given, which is
+# the thing that decides whether a login works. It is never printed.
+cmd_demo_signin() {
+  need_cluster
+
+  local pw
+  pw=$(k -n "$NAMESPACE" get secret ballroom-progress-tracker-auth \
+    -o jsonpath='{.data.DEMO_TENANT_PASSWORD}' 2>/dev/null | base64 -d 2>/dev/null || true)
+  [ -n "$pw" ] || die "the ballroom-progress-tracker-auth Secret has no DEMO_TENANT_PASSWORD.
+  Run:  $0 demo-password"
+
+  step "signing in at $APP_URL as each demo account"
+  local row email name purpose rc failed=0 first=1
+  for row in "${DEMO_SIGNINS[@]}"; do
+    IFS='|' read -r email name purpose <<<"$row"
+    # Spaced out on purpose. Six sign-ins as fast as curl can issue them is
+    # indistinguishable from an attack, and the rate limiter agrees.
+    [ "$first" = "1" ] || sleep "${DEMO_SIGNIN_DELAY:-4}"
+    first=0
+
+    rc=0
+    try_signin "$pw" "$email" || rc=$?
+    # One backoff and retry, so a throttled account is not reported as failing.
+    if [ "$rc" = "3" ]; then
+      sleep "${DEMO_SIGNIN_BACKOFF:-20}"
+      rc=0
+      try_signin "$pw" "$email" || rc=$?
+    fi
+
+    case "$rc" in
+      0) printf '  \033[0;32m%-28s ok\033[0m       %s\n' "$email" "$purpose" ;;
+      1) printf '  \033[0;31m%-28s FAILED\033[0m   %s\n' "$email" "$SIGNIN_ERR"; failed=1 ;;
+      3) printf '  \033[1;33m%-28s throttled\033[0m %s\n' "$email" "still rate-limited; raise DEMO_SIGNIN_BACKOFF"; failed=1 ;;
+      *) printf '  \033[1;33m%-28s ?\033[0m        %s\n' "$email" "$SIGNIN_ERR"; failed=1 ;;
+    esac
+  done
+
+  echo
+  if [ "$failed" = "0" ]; then
+    green "all six demo accounts sign in"
+    echo
+    echo "Now click around as them -- the password is in 1Password under"
+    echo "\"Ballroom demo — <name> ($DEMO_ENV_LABEL)\", and each item's username"
+    echo "and password autofill on $APP_URL/signin."
+  else
+    warn "some accounts did not sign in. If they do not exist at all:"
+    warn "  $0 demo-check"
+  fi
+}
+
 case "${1:-}" in
   show)   cmd_show ;;
   check)  cmd_check ;;
@@ -496,6 +565,7 @@ case "${1:-}" in
   demo-password) cmd_demo_password ;;
   demo-check)    cmd_demo_check ;;
   demo-repair-studio) cmd_demo_repair_studio ;;
+  demo-signin)   cmd_demo_signin ;;
   *)
     cat >&2 <<EOF
 usage: $0 <command>
@@ -509,6 +579,7 @@ usage: $0 <command>
   demo-password  copy the shared demo-account password from the demo vault into
                  the operator-synced item, so the app can build the demo tenant
   demo-check     which accounts the app has actually created
+  demo-signin    sign in as all six demo accounts against the real deployment
   demo-repair-studio
                  grant admin@example.com the ADMIN membership the app asks for
                  by hand, then restart so its reconciler can finish
