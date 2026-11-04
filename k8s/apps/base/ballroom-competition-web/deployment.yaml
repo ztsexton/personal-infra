@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: web
-          image: ghcr.io/ztsexton/ballroom-competition-web:master-751bf3a
+          image: ghcr.io/ztsexton/ballroom-competition-web:master-e413c32
           imagePullPolicy: Always
           env:
             - name: PORT
