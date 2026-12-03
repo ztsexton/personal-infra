@@ -1,0 +1,51 @@
+# deploy.md "First deploy" step 2, as a Job: Cadence's five roles and its
+# database, made by ops/sql/create-roles.sql from the Cadence image itself (it
+# carries the script, psql and the scram-verifier command), so there is no copy
+# of the SQL here to drift.
+#
+# Only SCRAM verifiers reach the server; the passwords stay in this pod's
+# environment. Safe to run on every sync: the script creates only what is
+# missing and never changes an existing role's password.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cadence-roles
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: zot-registry-credentials
+      containers:
+        - name: roles
+          image: cadence
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eu
+              until pg_isready -d "$ADMIN_URL" -q; do echo "waiting for cadence-db"; sleep 2; done
+              verifier() { printf '%s' "$1" | node build/cli/cadence.js scram-verifier; }
+              export CADENCE_OWNER_VERIFIER="$(verifier "$CADENCE_OWNER_PASSWORD")"
+              export CADENCE_TENANT_VERIFIER="$(verifier "$APP_USER_PASSWORD")"
+              export CADENCE_PLATFORM_VERIFIER="$(verifier "$APP_PLATFORM_PASSWORD")"
+              export CADENCE_BACKUP_VERIFIER="$(verifier "$CADENCE_BACKUP_PASSWORD")"
+              export CADENCE_RESTORE_VERIFIER="$(verifier "$CADENCE_RESTORE_PASSWORD")"
+              psql "$ADMIN_URL" -X -q -v ON_ERROR_STOP=1 -v database=cadence -f ops/sql/create-roles.sql
+              echo "roles and database are in place"
+          envFrom:
+            - secretRef:
+                name: cadence-staging-db
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

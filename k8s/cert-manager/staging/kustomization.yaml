@@ -4,3 +4,4 @@ resources:
   - ../shared
   - certificates/zachsexton-wildcard.yaml
   - certificates/petfoodfinder-staging-cert.yaml
+  - certificates/cadence-saas-wildcard.yaml

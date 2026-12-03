@@ -21,6 +21,10 @@ locals {
     zachsexton_grafana_staging       = { zone = "zachsexton", name = "grafana-staging" }
     zachsexton_syllabus_staging      = { zone = "zachsexton", name = "syllabus-staging" }
     zachsexton_tracker_staging       = { zone = "zachsexton", name = "tracker-staging" }
+    # Cadence (k8s/cadence/staging): the platform host, and every studio at
+    # <slug>.saas. Staging only -- production has no counterpart.
+    zachsexton_saas_staging          = { zone = "zachsexton", name = "saas" }
+    zachsexton_saas_wildcard_staging = { zone = "zachsexton", name = "*.saas" }
 
     petfoodfinder_staging = { zone = "petfoodfinder", name = "staging" }
   }

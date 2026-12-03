@@ -1,0 +1,61 @@
+# The job worker: `cadence worker` (pg-boss). One is enough; more are safe.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cadence-worker
+  labels:
+    app: cadence-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    operator.1password.io/auto-restart: "true"
+spec:
+  replicas: 1
+  # Never two workers' shutdowns overlapping a new one on this small node.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cadence-worker
+  template:
+    metadata:
+      labels:
+        app: cadence-worker
+    spec:
+      imagePullSecrets:
+        - name: zot-registry-credentials
+      terminationGracePeriodSeconds: 35
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: worker
+          image: cadence
+          imagePullPolicy: IfNotPresent
+          args: ["worker"]
+          envFrom:
+            - configMapRef:
+                name: cadence-env
+            - secretRef:
+                name: cadence-staging-app
+          env:
+            # Exports are assembled here before they are stored.
+            - name: FILE_WORK_DIR
+              value: /var/tmp/cadence-exports
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: files
+              mountPath: /var/lib/cadence/files
+            - name: work
+              mountPath: /var/tmp/cadence-exports
+      volumes:
+        - name: files
+          persistentVolumeClaim:
+            claimName: cadence-files
+        - name: work
+          emptyDir:
+            sizeLimit: 1Gi

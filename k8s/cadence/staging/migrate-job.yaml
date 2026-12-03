@@ -1,0 +1,46 @@
+# deploy.md "Order of a release" step 3: `cadence migrate` with the new image,
+# before the new web and worker start. A Sync hook in wave 2 (after the roles
+# Job), not PreSync: on a first sync PreSync would run before the database and
+# its secrets exist and wedge the Application.
+#
+# Same image tag as web and worker (kustomization.yaml `images`), so the schema
+# and the code that expects it always come from one build.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cadence-migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  template:
+    spec:
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: zot-registry-credentials
+      containers:
+        - name: migrate
+          image: cadence
+          imagePullPolicy: IfNotPresent
+          args: ["migrate"]
+          envFrom:
+            - configMapRef:
+                name: cadence-env
+            - secretRef:
+                name: cadence-staging-app
+          env:
+            - name: DATABASE_OWNER_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cadence-staging-db
+                  key: DATABASE_OWNER_URL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi

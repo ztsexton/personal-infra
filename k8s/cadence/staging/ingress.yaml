@@ -1,0 +1,43 @@
+# saas.zachsexton.com is the platform (sign-up, operator console);
+# <slug>.saas.zachsexton.com is each studio.
+#
+# Two certificates, because *.zachsexton.com does not cover a second level:
+#   saas.zachsexton.com    the existing zachsexton-wildcard-tls
+#   *.saas.zachsexton.com  cadence-saas-wildcard-tls
+#                          (k8s/cert-manager/staging/certificates/cadence-saas-wildcard.yaml)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cadence-ingress
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: zachsexton-wildcard-tls
+      hosts:
+        - saas.zachsexton.com
+    - secretName: cadence-saas-wildcard-tls
+      hosts:
+        - "*.saas.zachsexton.com"
+  rules:
+    - host: saas.zachsexton.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cadence-web
+                port:
+                  number: 80
+    - host: "*.saas.zachsexton.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cadence-web
+                port:
+                  number: 80

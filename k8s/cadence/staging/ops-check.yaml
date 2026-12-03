@@ -1,0 +1,43 @@
+# deploy.md "Alerts": `cadence ops-check` every five minutes. It prints one JSON
+# line (in Loki: {namespace="web", job_name=~"cadence-ops-check.*"}) and exits
+# 0 (no alert), 2 (an alert) or 1 (the check failed). A non-zero exit fails the
+# Job, so `kubectl get jobs` shows an alert without opening the log.
+#
+# Not scheduled: `backup`. Staging holds invented data only.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cadence-ops-check
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: zot-registry-credentials
+          containers:
+            - name: ops-check
+              image: cadence
+              imagePullPolicy: IfNotPresent
+              args: ["ops-check"]
+              envFrom:
+                - configMapRef:
+                    name: cadence-env
+                - secretRef:
+                    name: cadence-staging-app
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 96Mi
+                limits:
+                  cpu: 500m
+                  memory: 384Mi

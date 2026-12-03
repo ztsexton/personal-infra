@@ -1,0 +1,88 @@
+# The web process: `cadence web` (the image's default command), port 3000.
+#
+# One replica. environments.md asks for two in staging to prove statelessness;
+# measured at ~255 MiB each, a second does not fit on this 4 GB node alongside
+# everything else. Requests are deliberately below real use, so under memory
+# pressure the kubelet evicts Cadence before the other staging apps.
+apiVersion: v1
+kind: Service
+metadata:
+  name: cadence-web
+  labels:
+    app: cadence-web
+spec:
+  selector:
+    app: cadence-web
+  ports:
+    - port: 80
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cadence-web
+  labels:
+    app: cadence-web
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    # Restart when the 1Password operator changes a synced secret.
+    operator.1password.io/auto-restart: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cadence-web
+  template:
+    metadata:
+      labels:
+        app: cadence-web
+    spec:
+      imagePullSecrets:
+        - name: zot-registry-credentials
+      # Above SHUTDOWN_DELAY_MS + SHUTDOWN_GRACE_MS (5 s + 20 s), so the drain
+      # always finishes before the kubelet kills the process (deploy.md).
+      terminationGracePeriodSeconds: 35
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: web
+          image: cadence
+          imagePullPolicy: IfNotPresent
+          args: ["web"]
+          ports:
+            - containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: cadence-env
+            - secretRef:
+                name: cadence-staging-app
+          # /readyz: both logins answer, the schema is current, the queue
+          # answers. /healthz never touches the database, so a database blip
+          # takes the pod out of the Service without restarting it.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 3000
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: files
+              mountPath: /var/lib/cadence/files
+      volumes:
+        - name: files
+          persistentVolumeClaim:
+            claimName: cadence-files

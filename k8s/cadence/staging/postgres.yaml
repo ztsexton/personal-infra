@@ -1,0 +1,97 @@
+# PostgreSQL 18 for Cadence, outside PGO.
+#
+# Cadence needs 18 or later (erasure uses casefold(); migrate and the worker
+# check). The PGO operator on this cluster offers 16 and 17 only, so this is a
+# plain StatefulSet on the official image rather than a second PostgresCluster.
+# ballroom-db is untouched.
+#
+# The superuser here is only the "provider's admin user" of deploy.md: it runs
+# ops/sql/create-roles.sql once (roles Job) and nothing else. Cadence itself
+# connects as cadence_owner (migrate), app_user and app_platform.
+#
+# Data lives under /var/lib/postgresql/18/docker: from 18 the official image
+# keeps PGDATA in a versioned directory below the volume, so the claim mounts
+# at /var/lib/postgresql.
+#
+# Not backed up. Staging holds invented data only (environments.md).
+apiVersion: v1
+kind: Service
+metadata:
+  name: cadence-db
+  labels:
+    app: cadence-db
+spec:
+  selector:
+    app: cadence-db
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cadence-db
+  labels:
+    app: cadence-db
+spec:
+  serviceName: cadence-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cadence-db
+  template:
+    metadata:
+      labels:
+        app: cadence-db
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: postgres:18.7
+          args:
+            # Sized for a 4 GB node shared with everything else on staging.
+            # Connections: web 10+5, worker 15+10, plus migrate and ops-check.
+            - "-c"
+            - "shared_buffers=64MB"
+            - "-c"
+            - "max_connections=60"
+            - "-c"
+            - "work_mem=4MB"
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cadence-staging-db
+                  key: POSTGRES_PASSWORD
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 384Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: local-path
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi

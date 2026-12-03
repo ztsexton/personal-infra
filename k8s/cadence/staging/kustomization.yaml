@@ -1,0 +1,36 @@
+# Cadence (studio-saas) on staging: saas.zachsexton.com and *.saas.zachsexton.com.
+#
+# Its own Argo CD Application (k8s/argocd/staging/cadence.yaml) rather than a
+# part of `apps`, because it is rolled out in ordered waves with blocking Jobs:
+# a stuck roles or migrate Job here holds only this Application's sync, never
+# the other staging apps'.
+#
+#   wave -1  1Password items (secrets), config, file store volume
+#    wave 0  Postgres 18 (StatefulSet + Service)
+#    wave 1  roles Job: ops/sql/create-roles.sql from the Cadence image
+#    wave 2  migrate Job: `cadence migrate`, the image's own migrate step
+#    wave 3  web, worker, ingress, ops-check
+#
+# Staging only, so nothing here is in a base shared with production. The app's
+# own runbook is docs/operations/staging.md in ztsexton/cadence-studio.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: web
+resources:
+  - onepassword-secrets.yaml
+  - config.yaml
+  - files-pvc.yaml
+  - postgres.yaml
+  - roles-job.yaml
+  - migrate-job.yaml
+  - web.yaml
+  - worker.yaml
+  - ingress.yaml
+  - ops-check.yaml
+
+# One place to change the release. Every Cadence container (roles, migrate,
+# web, worker, ops-check) runs this same image, as deploy.md requires.
+images:
+  - name: cadence
+    newName: ghcr.io/ztsexton/cadence-studio
+    newTag: IMAGE_TAG

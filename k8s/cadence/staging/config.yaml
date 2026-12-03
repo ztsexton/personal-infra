@@ -1,0 +1,29 @@
+# Everything Cadence reads that is not a secret. The full list, and what each
+# one does, is .env.example in the Cadence repository; production (which this
+# image always is) has no defaults and lists anything missing at start-up.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cadence-env
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  NODE_ENV: "production"
+  # Studios are <slug>.saas.zachsexton.com.
+  PLATFORM_HOST: "saas.zachsexton.com"
+  PUBLIC_SCHEME: "https"
+  # Traefik is the one proxy in front that appends to X-Forwarded-For.
+  TRUSTED_PROXY_HOPS: "1"
+  MAILER: "resend"
+  MAIL_FROM_NAME: "Cadence staging"
+  # No card payments on staging until a Stripe test account is wired up
+  # (then: PAYMENTS=stripe, STRIPE_ALLOW_TEST_KEYS=1 and the three STRIPE_*).
+  PAYMENTS: "none"
+  ANALYTICS: "off"
+  # Data exports go to one volume both web and worker mount (one node, so a
+  # ReadWriteOnce local-path volume is shared by both pods).
+  FILE_STORE: "local"
+  FILE_STORE_DIR: "/var/lib/cadence/files"
+  # Each process keeps its pools small on a 4 GB node; this caps V8's heap
+  # well inside the containers' memory limits.
+  NODE_OPTIONS: "--max-old-space-size=256"

@@ -1,0 +1,33 @@
+# Cadence (ztsexton/cadence-studio) at saas.zachsexton.com. Staging only.
+#
+# Separate from `apps` because its sync runs blocking Jobs in waves (roles,
+# then migrate, then web and worker -- k8s/cadence/staging/kustomization.yaml).
+# A failed migration then holds this Application only.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cadence
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ztsexton/personal-infra.git
+    path: k8s/cadence/staging
+    targetRevision: HEAD
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: web
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

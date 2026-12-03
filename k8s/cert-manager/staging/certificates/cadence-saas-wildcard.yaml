@@ -1,0 +1,21 @@
+# Studios on Cadence staging are <slug>.saas.zachsexton.com, a second level
+# that the *.zachsexton.com wildcard does not cover.
+#
+# Only the wildcard: saas.zachsexton.com itself is served with the existing
+# zachsexton-wildcard-tls. Adding the bare name here would put two values on
+# _acme-challenge.saas.zachsexton.com for one order (see zachsexton-wildcard.yaml
+# for why that stalled rebuilds).
+#
+# In `web`, beside the Ingress that uses it (k8s/cadence/staging/ingress.yaml).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cadence-saas-wildcard-cert
+  namespace: web
+spec:
+  secretName: cadence-saas-wildcard-tls
+  issuerRef:
+    name: cloudflare-dns
+    kind: ClusterIssuer
+  dnsNames:
+    - "*.saas.zachsexton.com"
