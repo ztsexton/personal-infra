@@ -5,11 +5,11 @@
 # a stuck roles or migrate Job here holds only this Application's sync, never
 # the other staging apps'.
 #
-#   wave -1  1Password items (secrets), config, file store volume
+#   wave -1  1Password items (secrets), config
 #    wave 0  Postgres 18 (StatefulSet + Service)
 #    wave 1  roles Job: ops/sql/create-roles.sql from the Cadence image
 #    wave 2  migrate Job: `cadence migrate`, the image's own migrate step
-#    wave 3  web, worker, ingress, ops-check
+#    wave 3  web, worker, their file store volume, ingress, ops-check
 #
 # Staging only, so nothing here is in a base shared with production. The app's
 # own runbook is docs/operations/staging.md in ztsexton/cadence-studio.

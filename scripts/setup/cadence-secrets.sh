@@ -116,9 +116,15 @@ cmd_show() {
   if command -v kubectl >/dev/null && [ -f "$KUBECONFIG_STAGING" ]; then
     for item in "$APP_ITEM" "$DB_ITEM"; do
       step "cluster: secret web/$item (keys only)"
-      KUBECONFIG="$KUBECONFIG_STAGING" kubectl -n web get secret "$item" -o json 2>/dev/null \
-        | "$PY" -c 'import json,sys; print("  " + ", ".join(sorted(json.load(sys.stdin)["data"])))' \
-        || echo "  (not synced yet -- is the cadence Application in Argo CD, and the item present?)"
+      # Captured first: piping an absent secret's empty output into json.load
+      # printed a traceback instead of the one-line answer below.
+      local secret_json
+      secret_json=$(KUBECONFIG="$KUBECONFIG_STAGING" kubectl -n web get secret "$item" -o json 2>/dev/null || true)
+      if [ -n "$secret_json" ]; then
+        printf '%s' "$secret_json" | "$PY" -c 'import json,sys; print("  " + ", ".join(sorted(json.load(sys.stdin)["data"])))'
+      else
+        echo "  (not synced yet -- the operator polls every 10 minutes; is the cadence Application in Argo CD?)"
+      fi
     done
   fi
 }

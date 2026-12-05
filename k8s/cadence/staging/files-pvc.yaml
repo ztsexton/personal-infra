@@ -2,8 +2,12 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: cadence-files
+  # Wave 3, with web and worker, not earlier. local-path binds on first
+  # consumer (WaitForFirstConsumer), so the claim stays Pending -- which Argo CD
+  # counts as not yet healthy -- until a pod mounts it. In an earlier wave it
+  # waits for pods that a later wave would create, and the sync never moves.
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-wave: "3"
 spec:
   storageClassName: local-path
   accessModes:
