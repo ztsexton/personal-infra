@@ -93,7 +93,11 @@ for line in sys.stdin.read().splitlines():
     k, v = line.split("=", 1)
     fields.append({"id": k, "label": k, "type": "CONCEALED", "value": v})
 json.dump({"title": os.environ["TITLE"], "category": "SECURE_NOTE", "fields": fields}, sys.stdout)' > "$tmp"
-  op item create --vault "$VAULT" --template "$tmp" >/dev/null || rc=$?
+  # </dev/null: this function's stdin is the heredoc of fields, and op reads any
+  # non-terminal stdin as a second template ("cannot create an item from
+  # template and stdin at the same time"). /dev/null is a character device, so
+  # op does not take it for piped input.
+  op item create --vault "$VAULT" --template "$tmp" </dev/null >/dev/null || rc=$?
   shred -u "$tmp" 2>/dev/null || rm -f "$tmp"
   return $rc
 }
@@ -195,7 +199,7 @@ d["fields"] = [f for f in d.get("fields", []) if (f.get("label") or f.get("id"))
 d["fields"].append({"id": "RESEND_WEBHOOK_SECRET", "label": "RESEND_WEBHOOK_SECRET", "type": "CONCEALED", "value": os.environ["WEBHOOK"]})
 json.dump(d, sys.stdout)' > "$tmp"
   local rc=0
-  op item edit "$APP_ITEM" --vault "$VAULT" --template "$tmp" >/dev/null || rc=$?
+  op item edit "$APP_ITEM" --vault "$VAULT" --template "$tmp" </dev/null >/dev/null || rc=$?
   shred -u "$tmp" 2>/dev/null || rm -f "$tmp"
   [ "$rc" -eq 0 ] || die "op rejected the edit"
   [ "$(field_value "$APP_ITEM" RESEND_WEBHOOK_SECRET)" = "$webhook" ] || die "the field did not read back; check $APP_ITEM in 1Password"
