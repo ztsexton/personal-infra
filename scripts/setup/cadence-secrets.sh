@@ -4,6 +4,7 @@
 #   ./scripts/setup/cadence-secrets.sh show      which fields exist, lengths only; and the cluster's copies
 #   ./scripts/setup/cadence-secrets.sh create    generate both items (refuses if either exists)
 #   ./scripts/setup/cadence-secrets.sh webhook   store Resend's webhook signing secret (prompted, not echoed)
+#   ./scripts/setup/cadence-secrets.sh resend-key  copy the Resend key again from ballroom's item, whitespace stripped
 #
 # cadence-staging-app  -> web, worker, migrate, ops-check (envFrom)
 #     DATABASE_URL, DATABASE_PLATFORM_URL   app_user / app_platform at cadence-db
@@ -102,6 +103,34 @@ json.dump({"title": os.environ["TITLE"], "category": "SECURE_NOTE", "fields": fi
   return $rc
 }
 
+# Cadence's own rule (app/platform/env.server.ts): re_ then no whitespace at all.
+valid_resend_key() { [[ "$1" =~ ^re_[^[:space:]]+$ ]]; }
+
+# Ballroom's item holds the key with a trailing newline, which that app
+# tolerates and Cadence refuses ("RESEND_API_KEY must start with re_"), so the
+# copy is trimmed.
+source_resend_key() {
+  field_value "$RESEND_SOURCE_ITEM" RESEND_API_KEY | "$PY" -c 'import sys; sys.stdout.write(sys.stdin.read().strip())'
+}
+
+# Replaces (or adds) one concealed field on the app item, through a 0600
+# template file: `op item edit` takes values only as command-line assignments
+# otherwise. </dev/null so op does not read stdin as a second template.
+set_app_field() { # label value
+  local tmp rc=0; tmp=$(mktemp); chmod 600 "$tmp"
+  op item get "$APP_ITEM" --vault "$VAULT" --format json | LABEL="$1" VALUE="$2" "$PY" -c '
+import json, os, sys
+d = json.load(sys.stdin)
+label = os.environ["LABEL"]
+d["fields"] = [f for f in d.get("fields", []) if (f.get("label") or f.get("id")) != label]
+d["fields"].append({"id": label, "label": label, "type": "CONCEALED", "value": os.environ["VALUE"]})
+json.dump(d, sys.stdout)' > "$tmp"
+  op item edit "$APP_ITEM" --vault "$VAULT" --template "$tmp" </dev/null >/dev/null || rc=$?
+  shred -u "$tmp" 2>/dev/null || rm -f "$tmp"
+  [ "$rc" -eq 0 ] || die "op rejected the edit"
+  [ "$(field_value "$APP_ITEM" "$1")" = "$2" ] || die "$1 did not read back; check $APP_ITEM in 1Password"
+}
+
 valid_webhook_secret() { [[ "$1" =~ ^whsec_[A-Za-z0-9+/]{22,}={0,2}$ ]]; }
 
 cmd_show() {
@@ -137,9 +166,9 @@ cmd_create() {
   item_exists "$RESEND_SOURCE_ITEM" || die "cannot read $VAULT/$RESEND_SOURCE_ITEM, where the Resend key is copied from"
 
   local resend_key resend_from
-  resend_key=$(field_value "$RESEND_SOURCE_ITEM" RESEND_API_KEY)
+  resend_key=$(source_resend_key)
   resend_from=$(field_value "$RESEND_SOURCE_ITEM" RESEND_FROM)
-  [[ "$resend_key" == re_* ]] || die "$RESEND_SOURCE_ITEM has no RESEND_API_KEY starting re_"
+  valid_resend_key "$resend_key" || die "$RESEND_SOURCE_ITEM has no usable RESEND_API_KEY (re_ and no spaces)"
   # RESEND_FROM may be "Name <addr@domain>" or a bare address.
   local domain="${resend_from##*@}"; domain="${domain%%>*}"
   [[ "$domain" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "could not read a domain from $RESEND_SOURCE_ITEM's RESEND_FROM"
@@ -195,28 +224,25 @@ cmd_webhook() {
   fi
   valid_webhook_secret "$webhook" || die "that is not a Resend signing secret (whsec_ followed by base64); nothing was written"
 
-  local tmp; tmp=$(mktemp); chmod 600 "$tmp"
-  # `op item edit` takes assignments only on its command line; feed it a whole
-  # edited item through a template file instead, so the value never is one.
-  op item get "$APP_ITEM" --vault "$VAULT" --format json | WEBHOOK="$webhook" "$PY" -c '
-import json, os, sys
-d = json.load(sys.stdin)
-d["fields"] = [f for f in d.get("fields", []) if (f.get("label") or f.get("id")) != "RESEND_WEBHOOK_SECRET"]
-d["fields"].append({"id": "RESEND_WEBHOOK_SECRET", "label": "RESEND_WEBHOOK_SECRET", "type": "CONCEALED", "value": os.environ["WEBHOOK"]})
-json.dump(d, sys.stdout)' > "$tmp"
-  local rc=0
-  op item edit "$APP_ITEM" --vault "$VAULT" --template "$tmp" </dev/null >/dev/null || rc=$?
-  shred -u "$tmp" 2>/dev/null || rm -f "$tmp"
-  [ "$rc" -eq 0 ] || die "op rejected the edit"
-  [ "$(field_value "$APP_ITEM" RESEND_WEBHOOK_SECRET)" = "$webhook" ] || die "the field did not read back; check $APP_ITEM in 1Password"
+  set_app_field RESEND_WEBHOOK_SECRET "$webhook"
   green "RESEND_WEBHOOK_SECRET stored. The operator syncs it within a few minutes and restarts web and worker."
+}
+
+cmd_resend_key() {
+  need_session
+  item_exists "$APP_ITEM" || die "$APP_ITEM does not exist yet; run '$0 create' first"
+  local key; key=$(source_resend_key)
+  valid_resend_key "$key" || die "$RESEND_SOURCE_ITEM has no usable RESEND_API_KEY (re_ and no spaces); nothing was written"
+  set_app_field RESEND_API_KEY "$key"
+  green "RESEND_API_KEY copied again (${#key} chars, trimmed). The operator syncs it within 10 minutes."
 }
 
 case "${1:-}" in
   show)    cmd_show ;;
   create)  cmd_create ;;
   webhook) cmd_webhook ;;
+  resend-key) cmd_resend_key ;;
   *)
-    sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 1 ;;
 esac
