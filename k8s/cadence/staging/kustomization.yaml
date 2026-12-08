@@ -33,4 +33,4 @@ resources:
 images:
   - name: cadence
     newName: ghcr.io/ztsexton/cadence-studio
-    newTag: main-74d4bd4
+    newTag: main-e1d3326
